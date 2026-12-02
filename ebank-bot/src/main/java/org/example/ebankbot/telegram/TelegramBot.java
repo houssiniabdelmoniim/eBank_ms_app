@@ -27,11 +27,10 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 
-import static jdk.internal.agent.Agent.getText;
+
 
 @Component
 public class TelegramBot extends TelegramLongPollingBot {
-    @Value("${telegram.token}")
     private String telegramBotToken;
     private EbankAIAgent aiAgent;
 
