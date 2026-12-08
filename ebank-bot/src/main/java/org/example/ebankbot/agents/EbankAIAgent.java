@@ -14,11 +14,9 @@ public class EbankAIAgent {
     public EbankAIAgent(ChatClient.Builder chatClient,
                         ChatMemory chatMemory, ToolCallbackProvider tools){
         this.chatClient = chatClient
-                .defaultSystem("""
-                        Vous un assistant qui se charge de répondre aux questions
-                        de l'utilisateur à propos des clients et des comptes bancaires, en fonction du contexte fourni.
-                        Si aucun contexte n'est fourni, répond avec JE NE SAIS PAS
-                        """)
+                .defaultSystem("Vous un assistant qui se charge de répondre aux questions\n" +
+                               "de l'utilisateur à propos des clients et des comptes bancaires, en fonction du contexte fourni.\n" +
+                               "Si aucun contexte n'est fourni, répond avec JE NE SAIS PAS\n")
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
                 .defaultTools(tools)
                 .build();
