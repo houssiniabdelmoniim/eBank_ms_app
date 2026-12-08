@@ -1,12 +1,14 @@
 package org.example.ebankbot.telegram;
 
-
 import jakarta.annotation.PostConstruct;
-import lombok.Value;
 import org.example.ebankbot.agents.EbankAIAgent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.core.io.UrlResource;
+import org.springframework.ai.content.Media;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.MimeTypeUtils;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
@@ -21,25 +23,28 @@ import org.telegram.telegrambots.meta.api.objects.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
-import org.springframework.ai.content.Media;
 
-import javax.print.attribute.standard.Media;
-import java.net.URL;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-
-
 @Component
 public class TelegramBot extends TelegramLongPollingBot {
-    private String telegramBotToken;
-    private EbankAIAgent aiAgent;
 
-    public TelegramBot(EbankAIAgent aiAgent){
+    private static final Logger log = LoggerFactory.getLogger(TelegramBot.class);
+    private static final int TELEGRAM_MAX_LENGTH = 4000; // hard limit is 4096
+
+    @Value("${telegram.token}")
+    private String telegramBotToken;
+
+    private final EbankAIAgent aiAgent;
+
+    public TelegramBot(EbankAIAgent aiAgent) {
         this.aiAgent = aiAgent;
     }
+
     @PostConstruct
-    public void registerTelegramBot(){
+    public void registerTelegramBot() {
         try {
             TelegramBotsApi api = new TelegramBotsApi(DefaultBotSession.class);
             api.registerBot(this);
@@ -50,65 +55,78 @@ public class TelegramBot extends TelegramLongPollingBot {
 
     @Override
     public void onUpdateReceived(Update telegramRequest) {
-        try {
-            if (!telegramRequest.hasMessage()) return;
+        if (!telegramRequest.hasMessage()) return;
 
-            Message message = telegramRequest.getMessage();
-            Long chatId = message.getChatId();
+        Message message = telegramRequest.getMessage();
+        long chatId = message.getChatId();
+
+        try {
             String messageText = message.getText();
-            List<PhotoSize> photos = message.getPhoto();
             List<Media> mediaList = new ArrayList<>();
             String caption = null;
 
-            if (photos != null && !photos.isEmpty()) {
+            if (message.hasPhoto()) {
                 caption = message.getCaption();
-                if (caption == null) caption = "What do you see in this image";
+                if (caption == null) caption = "What do you see in this image?";
 
-                // Telegram envoie plusieurs tailles de la même photo : on prend la plus grande (la dernière)
+                // Telegram sends several sizes of the same photo: keep the largest (the last one)
+                List<PhotoSize> photos = message.getPhoto();
                 PhotoSize ps = photos.get(photos.size() - 1);
-                String fileId = ps.getFileId();
 
                 GetFile getFile = new GetFile();
-                getFile.setFileId(fileId);
+                getFile.setFileId(ps.getFileId());
                 File file = execute(getFile);
 
-                String filePath = file.getFilePath();
-                String textUrl = "https://api.telegram.org/file/bot" + getBotToken() + "/" + filePath;
-                URL fileUrl = new URL(textUrl);
+                // Download the bytes ourselves: the file URL contains the bot token
+                // and must never be given to OpenAI.
+                byte[] bytes;
+                try (InputStream in = downloadFileAsStream(file)) {
+                    bytes = in.readAllBytes();
+                }
 
                 mediaList.add(Media.builder()
-                        .id(fileId)
                         .mimeType(MimeTypeUtils.IMAGE_JPEG)
-                        .data(new UrlResource(fileUrl))
+                        .data(new ByteArrayResource(bytes))
                         .build());
             }
 
             String query = messageText != null ? messageText : caption;
-            if (query == null) return; // ni texte ni photo (sticker, etc.)
+            if (query == null) return; // neither text nor photo (sticker, voice...)
 
             UserMessage userMessage = UserMessage.builder()
                     .text(query)
-                    .media((org.springframework.ai.content.Media) mediaList)
+                    .media(mediaList)
                     .build();
 
             sendTypingQuestion(chatId);
-            String answer = aiAgent.chat(new Prompt(userMessage));
-            sendTextMessage(chatId, answer);
+            String answer = aiAgent.chat("telegram-" + chatId, new Prompt(userMessage));
+            sendTextMessage(chatId, answer == null || answer.isBlank() ? "..." : answer);
+
         } catch (Exception e) {
-            throw new RuntimeException(e);
+            log.error("Failed to handle Telegram update for chat {}", chatId, e);
+            try {
+                sendTextMessage(chatId, "Sorry, something went wrong while processing your message.");
+            } catch (TelegramApiException ignored) {
+                // nothing more to do
+            }
         }
     }
 
     @Override
     public String getBotUsername() {
-        return "MundiaAIBot";
+        return "MundiaAIBot"; // must be the username you chose in BotFather
     }
+
     @Override
-    public String getBotToken() { return telegramBotToken; }
+    public String getBotToken() {
+        return telegramBotToken;
+    }
 
     private void sendTextMessage(long chatId, String text) throws TelegramApiException {
-        SendMessage sendMessage = new SendMessage(String.valueOf(chatId), text);
-        execute(sendMessage);
+        for (int start = 0; start < text.length(); start += TELEGRAM_MAX_LENGTH) {
+            String part = text.substring(start, Math.min(text.length(), start + TELEGRAM_MAX_LENGTH));
+            execute(new SendMessage(String.valueOf(chatId), part));
+        }
     }
 
     private void sendTypingQuestion(long chatId) throws TelegramApiException {
@@ -117,5 +135,4 @@ public class TelegramBot extends TelegramLongPollingBot {
         sendChatAction.setAction(ActionType.TYPING);
         execute(sendChatAction);
     }
-
 }

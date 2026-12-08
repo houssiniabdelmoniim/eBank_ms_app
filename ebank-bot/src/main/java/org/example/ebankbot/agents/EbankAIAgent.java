@@ -9,20 +9,31 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class EbankAIAgent {
-    private ChatClient chatClient;
+    private final ChatClient chatClient;
 
     public EbankAIAgent(ChatClient.Builder chatClient,
                         ChatMemory chatMemory, ToolCallbackProvider tools){
         this.chatClient = chatClient
-                .defaultSystem("Vous un assistant qui se charge de répondre aux questions\n" +
-                               "de l'utilisateur à propos des clients et des comptes bancaires, en fonction du contexte fourni.\n" +
-                               "Si aucun contexte n'est fourni, répond avec JE NE SAIS PAS\n")
+                .defaultSystem("""
+                        Vous un assistant qui se charge de répondre aux questions
+                        de l'utilisateur à propos des clients et des comptes bancaires, en fonction du contexte fourni.
+                        Si aucun contexte n'est fourni, répond avec JE NE SAIS PAS
+                        """)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
                 .defaultTools(tools)
                 .build();
     }
 
+    /** One memory per conversation, e.g. "telegram-123456" or "discord-987654". */
+    public String chat(String conversationId, Prompt prompt){
+        return chatClient.prompt(prompt)
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                .call()
+                .content();
+    }
+
+    /** Used by the REST controller (/chat): shared default conversation. */
     public String chat(Prompt prompt){
-        return chatClient.prompt(prompt).call().content();
+        return chat(ChatMemory.DEFAULT_CONVERSATION_ID, prompt);
     }
 }
