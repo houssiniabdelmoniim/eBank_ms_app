@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class EbankAIAgent {
     private final ChatClient chatClient;
+    public static final String DEFAULT_CONVERSATION_ID = "default";
 
     public EbankAIAgent(ChatClient.Builder chatClient,
                         ChatMemory chatMemory, ToolCallbackProvider tools){
@@ -34,6 +35,6 @@ public class EbankAIAgent {
 
     /** Used by the REST controller (/chat): shared default conversation. */
     public String chat(Prompt prompt){
-        return chat(ChatMemory.DEFAULT_CONVERSATION_ID, prompt);
+        return chat(DEFAULT_CONVERSATION_ID, prompt);
     }
 }
